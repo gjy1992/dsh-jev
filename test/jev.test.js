@@ -112,6 +112,56 @@ test('service：没有 key 时 available=false，ask 抛 JEV_NO_KEY', async () =
   await assert.rejects(() => jev.ask({ state: 'S', questions: { q: {} } }), /JEV_NO_KEY/)
 })
 
+test('service.test：用当前设置真发一次请求，回毫秒/模型/凭证来源', async () => {
+  const { settingsFile, env } = await sandbox({ model: 'jev-check' })
+  const calls = []
+  const jev = new JevService(fakeContext(), { settingsFile, env, fetchImpl: fakeFetch(calls) })
+  const result = await jev.test()
+  assert.equal(result.ok, true)
+  assert.equal(typeof result.ms, 'number')
+  assert.equal(result.model, 'jev-test', '优先报响应里的模型')
+  assert.equal(result.keyFrom, 'env:JEV_TEST_KEY')
+  assert.match(result.endpoint, /\/systemone$/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].headers.authorization, 'Bearer test-key')
+  assert.equal(calls[0].body.model, 'jev-check')
+  assert.equal(result.choice, 'b')
+  assert.equal(JSON.stringify(result).includes('test-key'), false, '结果里不能出现 key')
+})
+
+test('service.test：界面草稿（端点/模型/key）生效，且不污染凭证缓存', async () => {
+  const { settingsFile, env } = await sandbox()
+  const calls = []
+  const jev = new JevService(fakeContext(), { settingsFile, env, fetchImpl: fakeFetch(calls) })
+  const result = await jev.test({
+    baseUrl: 'https://probe.example/v1/', model: 'jev-draft', apiKey: 'draft-key', timeoutMs: 1234,
+  })
+  assert.equal(calls[0].url, 'https://probe.example/v1/systemone', '尾斜杠要被吃掉')
+  assert.equal(calls[0].headers.authorization, 'Bearer draft-key')
+  assert.equal(calls[0].body.model, 'jev-draft')
+  assert.equal(result.keyFrom, 'config', '草稿 key 的来源就是输入框')
+  // 草稿不能写进 keyCache：紧接着的真实调用必须还走环境变量那把 key。
+  const after = await jev.ask({ state: 'S', question: '选一个', options: ['a', 'b'] })
+  assert.equal(after.keyFrom, 'env:JEV_TEST_KEY')
+  assert.equal(calls[1].headers.authorization, 'Bearer test-key')
+})
+
+test('service.test：没有 key 时抛 JEV_NO_KEY，不开请求', async () => {
+  const { settingsFile } = await sandbox({ apiKeyEnv: 'MISSING_KEY' })
+  const calls = []
+  const jev = new JevService(fakeContext(), { settingsFile, env: {}, fetchImpl: fakeFetch(calls) })
+  await assert.rejects(() => jev.test(), /JEV_NO_KEY/)
+  assert.equal(calls.length, 0)
+})
+
+test('service.test：关闭 enabled 也照常测（测试的是配置，不是闸）', async () => {
+  const { settingsFile, env } = await sandbox({ enabled: false })
+  const calls = []
+  const jev = new JevService(fakeContext(), { settingsFile, env, fetchImpl: fakeFetch(calls) })
+  assert.equal((await jev.test()).ok, true)
+  assert.equal(calls.length, 1)
+})
+
 test('service.describe/settings：不回显 key', async () => {
   const { settingsFile, env } = await sandbox({ apiKey: 'literal-key' })
   const jev = new JevService(fakeContext(), { settingsFile, env })
@@ -187,3 +237,19 @@ test('settings：saveSettings 落盘后可读回，key 不被其它字段冲掉'
 function jevAskToolFor(jev) {
   return jevAskTool({ serviceOf: async () => jev })
 }
+test('服务以派生视图出现时（cordis Service 的 Object.create 视图）也必须能 ask', async () => {
+  // cordis 的 Service[symbols.extend] 用 Object.create(instance) 造作用域视图，
+  // 而 #private 成员在派生视图上会做品牌校验 → 直接 TypeError:
+  // "Receiver must be an instance of class JevService"。别的插件拿到的正是这种视图，
+  // 于是它们只会看到"Jev 挂了"，而 jev_ask（拿 apply 里的原实例）一切正常。
+  const { settingsFile, env } = await sandbox()
+  const calls = []
+  const jev = new JevService(fakeContext(), { settingsFile, env, fetchImpl: fakeFetch(calls) })
+  const view = Object.create(jev)
+  const out = await view.ask({ state: 'x', question: '选哪个', options: ['a', 'b'] })
+  assert.equal(out.choice, 'b')
+  assert.equal(calls.length, 1, '派生视图上也真的发了请求')
+  // 其余公开面同样不能挑接收者。
+  assert.equal(await view.available(), true)
+  assert.equal((await view.describe()).model, 'jev-latest')
+})

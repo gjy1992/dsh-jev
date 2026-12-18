@@ -50,6 +50,7 @@ const top = rankOptions(answers.decision, ['a', 'b']).slice(0, 2)
 | `await jev.available()` | 有没有凭证（不发请求） |
 | `await jev.describe()` | `{ configured, keyFrom, endpoint, model, enabled }`，**不含 key** |
 | `await jev.settings()` | 生效设置；key 显示为 `***` |
+| `await jev.test({ baseUrl?, model?, apiKey?, apiKeyEnv?, timeoutMs? })` | 用当前设置（可覆盖）真发一次最小请求，给设置页的测试按钮用；不落盘 |
 
 端点与凭证**永远**取自本插件的设置：`ask()` 只允许覆盖 `model` / `timeoutMs` / `signal`，
 调用方无法把 key 发到别处。
@@ -107,6 +108,10 @@ Node 侧的纯函数文件放在 `./client` 上造成的。
 
 字段：启用开关、端点、模型、凭证变量名、超时、以及 API Key（写入即走凭证缝，不回显）。
 **启用 = 同时提供 `ctx.jev` 与 `jev_ask`**，不设第二个开关。
+
+最后有一个 **测试** 按钮：用**界面上当前的值**（含还没保存的草稿、输入框里的 key）真发一次
+最小请求，按钮下面直接显示成功（端点 / 耗时 / 模型 / 凭证来源 / 判定）或失败原因。
+测试不落盘、不污染凭证缓存，也不看 `enabled`——它验证的是端点 / 模型 / 凭证这条链路本身。
 
 浏览器端经 `/api/jev` 走 HTTP 信封（`{ endpoint, args }` → `{ ok, value|error }`），
 这与 `dsh-agents-group` 同一条已验证的通道；路由在宿主侧用 `ctx.inject(['connection'])`

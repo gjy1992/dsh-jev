@@ -54,6 +54,20 @@ test('浏览器端：是 ModuleLoader 信封，且在 plugins.bundle.config 上�
   assert.equal(typeof registrations[0].component, 'function')
 })
 
+/** 一次假的 Jev 响应；calls 记录真实发出的请求。 */
+function fakeFetch(calls) {
+  return async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body), headers: init.headers })
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { model: 'jev-test', answers: { decision: { type: 'choice', choice: 'ok', confidence: 0.9 } } }
+      },
+    }
+  }
+}
+
 /** 临时设置文件 + 注入环境。 */
 async function sandbox(extra = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-jev-api-'))
@@ -99,6 +113,36 @@ test('HTTP settings.set：落盘并可读回；apiKey 走凭证缝', async () =>
   const cleared = await envelope(handler, 'settings.set', { apiKey: null })
   assert.equal(cleared.keyAction, 'unset')
   assert.equal(stored.has('JEV_TEST_KEY'), false)
+})
+
+test('HTTP settings.test：真走一次请求，成功回结果', async () => {
+  const { settingsFile, env } = await sandbox()
+  const ctx = new Context()
+  const calls = []
+  const jev = new JevService(ctx, { settingsFile, env, fetchImpl: fakeFetch(calls) })
+  const handler = createApiHandler(ctx, {}, jev)
+  const value = await envelope(handler, 'settings.test', { model: 'jev-draft', timeoutMs: 3000 })
+  assert.equal(value.ok, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].body.model, 'jev-draft')
+  assert.equal(calls[0].headers.authorization, 'Bearer test-key')
+  assert.equal(JSON.stringify(value).includes('test-key'), false, '信封里不能出现 key')
+  assert.equal(typeof value.ms, 'number')
+})
+
+test('HTTP settings.test：失败回错误信封（ok:false），不是抛异常', async () => {
+  const { settingsFile } = await sandbox({ apiKeyEnv: 'MISSING_KEY' })
+  const ctx = new Context()
+  const jev = new JevService(ctx, { settingsFile, env: {}, fetchImpl: async () => { throw new Error('不该发请求') } })
+  const handler = createApiHandler(ctx, {}, jev)
+  const response = await handler(new Request('http://x' + API_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: 'settings.test', args: {} }),
+  }))
+  const body = await response.json()
+  assert.equal(body.ok, false)
+  assert.match(body.error.message, /JEV_NO_KEY/)
 })
 
 test('HTTP：未知端点回错误信封，而不是抛异常', async () => {

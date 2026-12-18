@@ -243,6 +243,13 @@ export async function askJevQuestions(spec) {
         keyFrom: credential.from,
       }
     }
+  } catch (cause) {
+    // 超时是设置页「测试」最常见的失败：AbortError 的消息是 "This operation was
+    // aborted"，对用户没有信息量，换成能照着排查的一句。
+    if (controller.signal.aborted && !(options.signal && options.signal.aborted)) {
+      throw new Error('Jev 请求超时（' + timeoutMs + ' ms）：端点没有在超时内响应')
+    }
+    throw cause
   } finally {
     clearTimeout(timer)
     if (options.signal) options.signal.removeEventListener('abort', relay)

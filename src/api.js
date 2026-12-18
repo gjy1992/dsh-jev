@@ -63,6 +63,7 @@ async function dispatch(ctx, pluginConfig, jev, endpoint, args) {
       }
     }
     case 'settings.set': return await settingsSet(ctx, pluginConfig, jev, args)
+    case 'settings.test': return await settingsTest(jev, args)
     default: throw new Error('未知端点：' + endpoint)
   }
 }
@@ -117,6 +118,26 @@ async function settingsSet(ctx, pluginConfig, jev, args) {
     status: await jev.describe(),
     keyAction,
   }
+}
+
+/**
+ * 用当前设置（可带界面上还没保存的草稿）真发一次请求。
+ *
+ * 不落盘、不改缓存：测试不该有副作用，点完不保存就等于什么都没发生。
+ * 失败交给外层信封变成 `{ ok: false, error }`，前端只需要区分成功/失败。
+ *
+ * @param {object} jev - JevService。
+ * @param {object} args - 覆盖值（baseUrl / model / apiKeyEnv / timeoutMs / apiKey）。
+ * @returns {Promise<object>} { ok, ms, endpoint, model, keyFrom, choice }。
+ */
+async function settingsTest(jev, args) {
+  const overrides = {}
+  for (const key of ['baseUrl', 'model', 'apiKeyEnv']) {
+    if (typeof args[key] === 'string' && args[key].trim() !== '') overrides[key] = args[key].trim()
+  }
+  if (Number.isInteger(args.timeoutMs) && args.timeoutMs > 0) overrides.timeoutMs = args.timeoutMs
+  if (typeof args.apiKey === 'string' && args.apiKey.trim() !== '') overrides.apiKey = args.apiKey.trim()
+  return await jev.test(overrides)
 }
 
 /** @param {object} body @returns {Response} */
